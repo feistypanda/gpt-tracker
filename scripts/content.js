@@ -1,0 +1,383 @@
+
+const getEnergyUsage = (() => {
+
+	const tokensPerWord = 1.33;
+	const joulesPerToken = 50;
+
+	const microwaveWatts = 1000;
+
+	return funciton(words) {
+
+		let tokens = words * tokensPerWord;
+
+		let joules = tokens * joulesPerToken;
+
+		let wh = joules / 3600;
+
+		let kwh = wh / 1000;
+
+		let carbon = kwh * 0.81;
+
+		return {
+			wh,
+			minutes: wh * 60 / microwaveWatts,
+			carbon,
+		}
+	}
+})();
+
+const CLASS_NAME = "gpt-tracker-toolbar";
+
+function getBars () {
+	return document.querySelectorAll("." + CLASS_NAME);
+}
+
+function getConversationId() {
+	const match = window.location.pathname.match(/^\/c\/([^/]+)/);
+
+	return match ? match[1] : null;
+}
+
+const addLoadListener = (() => {
+	return function (callback) {
+		if (document.readyState === "loading") {
+			document.addEventListener("DOMContentLoaded", callback);
+		} else {
+			callback();
+		}
+	}
+})()
+
+const addChatChangeListener = (() => {
+
+	const idChanged = (() => {
+
+		let lastId = getConversationId();
+
+		return function () {
+
+			const currentId = getConversationId();
+
+			if (currentId !== lastId) {
+				lastId = currentId;
+				return true;
+			} else {
+				return false;
+			}
+		}
+	})()
+
+	return function (callback) {
+		const interval = setInterval(() => {
+            if (idChanged()) {
+                callback();
+            }
+        }, 250);
+
+        // Return a function to stop checking when needed
+        return () => clearInterval(interval);
+	}
+})()
+
+const setup = (() => {
+
+	const findComposer = (() => {
+
+		function isEditorVisible (editor) {
+			const rect = editor.getBoundingClientRect();
+			const style = window.getComputedStyle(editor);
+
+			return rect.width > 0 && rect.height > 0 &&
+				style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0"
+		}
+
+		return function () {
+		
+			const editors = document.querySelectorAll(
+				"#prompt-textarea, " + 
+				"textarea[data-testid*=\"prompt\"], " + 
+				"[contenteditable=\"true\"][data-testid*=\"prompt\"], " + 
+				"[contenteditable=\"true\"][role=\"textbox\"]"
+			);
+
+			for (const editor of editors) {
+				if (!isEditorVisible(editor)) continue;
+
+				const composer = editor.closest("form") ||
+					editor.closest('[data-testid="composer"]') ||
+					editor.parentElement;
+
+				if (composer) return composer;
+
+			}
+
+			return null;
+		}
+	})();
+
+	function deleteExistingBars () {
+		const bars = getBars();
+
+		for (const i of bars) i.remove();
+
+		if (getBars().length > 0) throw "failed to remove existing info bars";
+	}
+
+	function createNewBar () {
+		const bar = document.createElement("div");
+		bar.classList.add(CLASS_NAME);
+
+		const info = document.createElement("span");
+		info.textContent = "Hello!"
+
+		bar.append(info)
+
+		return bar
+	}
+
+	function attatchBar(bar) {
+		const composer = findComposer()
+
+		if (composer == null) throw "unable to find composer"
+
+		composer.parentElement.insertBefore(bar, composer);
+	}
+
+	function handleNewBar() {
+		const newBar = createNewBar();
+		attatchBar(newBar);
+	}
+
+	function setup () {
+		deleteExistingBars();
+		handleNewBar();
+	}
+
+	function setupAndHandleErr (tries = 0) {
+		if (tries >= 20) throw "unable to setup"
+
+		try {
+			setup()
+			update()
+		} catch (e) {
+			console.log(e)
+			setTimeout(() => setupAndHandleErr(tries + 1), 250)
+		}
+	}
+
+	return function () {
+		setupAndHandleErr()
+	}
+})()
+
+const update = (() => {
+
+	function isInteger(value) {
+		return /^\d+$/.test(value);
+	}
+
+	function hash (text, len = 20) {
+
+		let res = "";
+
+		for (var i = 0; i < len; i++) {
+			res += text[i * 17 % text.length];
+		}
+
+		if (res.length != len) throw "hash failed";
+
+		return res;
+	}
+
+	function getBar () {
+		const bars = getBars();
+
+		if (bars.length !== 1) throw "found no or too many bars";
+
+		return bars[0];
+	}
+
+	function removeEmojis(text) {
+		return text
+		.replace(/\p{Extended_Pictographic}/gu, '')
+		// Optional: clean up leftover variation selectors, zero-width joiners, and extra spaces
+		.replace(/[\uFE0F\u200D]/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	}
+
+	function getMessages () {
+
+		const elements = [...document.querySelectorAll("p")];
+
+		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
+	}
+
+	function getIdHash () {
+		const id = getConversationId();
+
+		if (id == null) throw new Error("invalid convo id");
+
+		const idHash = hash(id, 10);
+
+		return idHash;
+	}
+
+	function getMessage (hash) {
+		
+		const idHash = getIdHash();
+
+		const result = window.localStorage.getItem(idHash + hash);
+
+		return result;
+	}
+
+	function storeMessage (message) {
+
+		const hashed = hash(message);
+
+		const idHash = getIdHash();
+
+		const key = idHash + hashed;
+
+		let messageList = localStorage.getItem(idHash + "list");
+
+		if (messageList == null) messageList = "";
+
+		messageList = messageList.split(",")
+
+		messageList.push(key);
+
+		messageList = messageList.join(",");
+
+		const words = [...(message.matchAll(" "))].length + 1
+
+		localStorage.setItem(idHash + "list", messageList);
+		localStorage.setItem(key, words);
+	}
+
+	const storeMessages = (() => {
+
+		const cache = new Set();
+
+		return function (messages) {
+			const hashes = messages.map(x => hash(x))
+
+			for (let i = 0; i < hashes.length; i ++) {
+
+				const curHash = hashes[i];
+
+				if (cache.has(curHash)) continue;
+				else if (getMessage(curHash) != null) cache.add(curHash);
+				else {
+					storeMessage(messages[i]);
+					cache.add(curHash);
+				}
+			}
+		}
+	})();
+
+	function getWordCount () {
+		const idHash = getIdHash();
+
+		let messageList = localStorage.getItem(idHash + "list");
+
+		if (messageList == null) return console.log("no message list");
+
+		messageList = messageList.split(",")
+
+		let count = 0;
+
+		for (const i of messageList) {
+
+			if (i.length === 0) continue;
+
+			item = localStorage.getItem(i);
+
+			if (item == null) {
+				console.log("null key in message list")
+				continue;
+			}
+
+			if (!isInteger(item)) {
+				console.log("item not integer");
+				continue;
+			}
+
+			count += (+item);
+
+		}
+
+		return count;
+	}
+
+	return function () {
+
+		// Get all messages on screen
+		const messages = getMessages();
+
+		storeMessages(messages);
+
+		const words = getWordCount();
+
+		// Update energy data
+		const energyData = getEnergyUsage(words);
+
+		const bar = getBars()[0];
+
+		bar.textContent = `Energy Usage: ${(energyData.wh).toFixed(1)} watt hours, ${(energyData.minutes).toFixed(1)} minutes of microwave usage`;
+	}
+})()
+
+const observer = (() => {
+	function isIgnored(node) {
+		if (!node) return false;
+		// Handle text nodes by checking their parent element
+		const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+		return el ? Boolean(el.closest(`.${CLASS_NAME}`)) : false;
+	}
+
+	return function (callback) {
+		const observer = new MutationObserver((mutations) => {
+			const relevantMutations = mutations.filter((mutation) => {
+				
+				// 1. Check the target element (covers attribute & characterData changes)
+				if (isIgnored(mutation.target)) {
+					return false;
+				}
+
+				// 2. For childList changes, ensure not ALL added/removed nodes are ignored
+				if (mutation.type === 'childList') {
+					const changedNodes = [
+					...mutation.addedNodes,
+					...mutation.removedNodes
+					];
+
+					// If nodes were added/removed and EVERY single one is ignored, skip this mutation
+					if (changedNodes.length > 0 && changedNodes.every(isIgnored)) {
+						return false;
+					}
+				}
+
+				return true;
+			});
+
+			if (relevantMutations.length === 0) return;
+
+			callback();
+			
+		});
+
+		observer.observe(document.documentElement, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			characterData: true
+		});
+	}
+})();
+
+addLoadListener(setup);
+addChatChangeListener(setup);
+document.addEventListener("click", update)
+observer(update);

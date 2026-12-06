@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "GPT Tracker",
+  "version": "1.0",
+  "description": "Track resource usage of ChatGPT",
+  "content_scripts": [
+    {
+      "js": ["scripts/content.js"],
+      "css": ["scripts/styles.css"],
+      "matches": [
+        "https://chatgpt.com/c/*"
+      ]
+    }
+  ]
+}

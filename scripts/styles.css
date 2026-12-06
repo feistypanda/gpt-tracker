@@ -1,0 +1,24 @@
+.gpt-tracker-toolbar {
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	width: min(100%, 48rem);
+	margin: 0 auto 8px auto;
+	padding: 8px 10px;
+	border: 1px solid var(--border-light, rgba(128, 128, 128, 0.28));
+	border-radius: 14px;
+	background: var(--main-surface-primary, rgba(32, 32, 32, 0.96));
+	color: var(--text-primary, inherit);
+	font: inherit;
+	position: relative;
+	z-index: 2;
+}
+
+.gpt-tracker-toolbar {
+	font-size: 12px;
+	font-weight: 600;
+	opacity: 0.75;
+	margin-right: 2px;
+}
