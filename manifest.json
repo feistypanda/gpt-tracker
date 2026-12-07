@@ -8,7 +8,7 @@
       "js": ["scripts/content.js"],
       "css": ["scripts/styles.css"],
       "matches": [
-        "https://chatgpt.com/c/*"
+        "https://chatgpt.com/*"
       ]
     }
   ]

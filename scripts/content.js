@@ -6,7 +6,7 @@ const getEnergyUsage = (() => {
 
 	const microwaveWatts = 1000;
 
-	return funciton(words) {
+	return function (words) {
 
 		let tokens = words * tokensPerWord;
 
@@ -258,10 +258,15 @@ const update = (() => {
 
 	const storeMessages = (() => {
 
-		const cache = new Set();
+		const caches = {};
 
 		return function (messages) {
 			const hashes = messages.map(x => hash(x))
+
+			const chatId = getIdHash();
+
+			if (caches[chatId] == null) caches[chatId] = new Set();
+			const cache = caches[chatId];
 
 			for (let i = 0; i < hashes.length; i ++) {
 
@@ -292,7 +297,7 @@ const update = (() => {
 
 			if (i.length === 0) continue;
 
-			item = localStorage.getItem(i);
+			const item = localStorage.getItem(i);
 
 			if (item == null) {
 				console.log("null key in message list")
@@ -323,7 +328,13 @@ const update = (() => {
 		// Update energy data
 		const energyData = getEnergyUsage(words);
 
-		const bar = getBars()[0];
+		if (words === 0) energyData = {
+			wh: 0,
+			minutes: 0,
+			carbon: 0,
+		}
+
+		const bar = getBar();
 
 		bar.textContent = `Energy Usage: ${(energyData.wh).toFixed(1)} watt hours, ${(energyData.minutes).toFixed(1)} minutes of microwave usage`;
 	}
@@ -379,5 +390,4 @@ const observer = (() => {
 
 addLoadListener(setup);
 addChatChangeListener(setup);
-document.addEventListener("click", update)
 observer(update);
