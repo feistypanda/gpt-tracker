@@ -162,14 +162,24 @@ const setup = (() => {
 		return true;
 	}
 
+	let latest = 0;
+
 	return function () {
+
+		latest ++;
+		const thisSetup = latest;
 		
 		return new Promise((resolve, reject) => {
 			function run () {
+
+				if (thisSetup !== latest) return resolve(false);
+
 				try {
 					setup();					
 					if (!verifySetup()) throw new Error("setup failed and idk why");
-					resolve();
+					
+					resolve(thisSetup === latest);
+
 				} catch (e) {
 					setTimeout(run, 500)
 				}
@@ -386,12 +396,26 @@ const observer = (() => {
 			attributes: true,
 			characterData: true
 		});
+
+		return () => observer.disconnect();
 	}
 })();
 
-function setupThenUpdate () {
-	setup().then(_ => observer(update))
-}
+const setupThenUpdate = (() => {
+	let stoppers = [];
+
+	return function setupThenUpdate () {
+		for (const i of stoppers) i();
+		stoppers = [];
+
+		setup().then(ok => {
+			if (!ok) return;
+			stopper = observer(update);
+			stoppers.push(stopper);
+		});
+	}	
+})();
+
 
 addLoadListener(setupThenUpdate);
 addChatChangeListener(setupThenUpdate);
