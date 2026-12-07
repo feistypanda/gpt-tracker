@@ -79,6 +79,12 @@ const addChatChangeListener = (() => {
 	}
 })()
 
+function onChat () {
+	return window.location.pathname.split("/")[1] === "c";
+}
+
+let isSetup = false;
+
 const setup = (() => {
 
 	const findComposer = (() => {
@@ -120,7 +126,7 @@ const setup = (() => {
 
 		for (const i of bars) i.remove();
 
-		if (getBars().length > 0) throw "failed to remove existing info bars";
+		if (getBars().length > 0) throw new Error("failed to remove existing info bars");
 	}
 
 	function createNewBar () {
@@ -138,7 +144,7 @@ const setup = (() => {
 	function attatchBar(bar) {
 		const composer = findComposer()
 
-		if (composer == null) throw "unable to find composer"
+		if (composer == null) throw new Error("unable to find composer");
 
 		composer.parentElement.insertBefore(bar, composer);
 	}
@@ -154,14 +160,19 @@ const setup = (() => {
 	}
 
 	function setupAndHandleErr (tries = 0) {
-		if (tries >= 20) throw "unable to setup"
+
+		if (!onChat()) return setTimeout(() => setupAndHandleErr(), 3000)
+
+		if (tries >= 40) throw new Error("unable to setup");
 
 		try {
-			setup()
-			update()
+			setup();
+			isSetup = true;
+			update();
 		} catch (e) {
+			isSetup = false;
 			console.log(e)
-			setTimeout(() => setupAndHandleErr(tries + 1), 250)
+			setTimeout(() => setupAndHandleErr(tries + 1), 500)
 		}
 	}
 
@@ -176,17 +187,16 @@ const update = (() => {
 		return /^\d+$/.test(value);
 	}
 
-	function hash (text, len = 20) {
-
-		let res = "";
-
-		for (var i = 0; i < len; i++) {
-			res += text[i * 17 % text.length];
+	function hash(str, seed = 0) {
+		let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+		for (let i = 0; i < str.length; i++) {
+			const ch = str.charCodeAt(i);
+			h1 = Math.imul(h1 ^ ch, 2654435761);
+			h2 = Math.imul(h2 ^ ch, 1597334677);
 		}
-
-		if (res.length != len) throw "hash failed";
-
-		return res;
+		h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+		h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+		return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 	}
 
 	function getBar () {
@@ -213,19 +223,10 @@ const update = (() => {
 		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
 	}
 
-	function getIdHash () {
-		const id = getConversationId();
-
-		if (id == null) throw new Error("invalid convo id");
-
-		const idHash = hash(id, 10);
-
-		return idHash;
-	}
 
 	function getMessage (hash) {
 		
-		const idHash = getIdHash();
+		const idHash = getConversationId();
 
 		const result = window.localStorage.getItem(idHash + hash);
 
@@ -236,7 +237,7 @@ const update = (() => {
 
 		const hashed = hash(message);
 
-		const idHash = getIdHash();
+		const idHash = getConversationId();
 
 		const key = idHash + hashed;
 
@@ -263,7 +264,7 @@ const update = (() => {
 		return function (messages) {
 			const hashes = messages.map(x => hash(x))
 
-			const chatId = getIdHash();
+			const chatId = getConversationId();
 
 			if (caches[chatId] == null) caches[chatId] = new Set();
 			const cache = caches[chatId];
@@ -283,7 +284,7 @@ const update = (() => {
 	})();
 
 	function getWordCount () {
-		const idHash = getIdHash();
+		const idHash = getConversationId();
 
 		let messageList = localStorage.getItem(idHash + "list");
 
@@ -318,6 +319,8 @@ const update = (() => {
 
 	return function () {
 
+		if (!isSetup || !onChat()) return;
+
 		// Get all messages on screen
 		const messages = getMessages();
 
@@ -326,7 +329,7 @@ const update = (() => {
 		const words = getWordCount();
 
 		// Update energy data
-		const energyData = getEnergyUsage(words);
+		let energyData = getEnergyUsage(words);
 
 		if (words === 0) energyData = {
 			wh: 0,
