@@ -83,8 +83,6 @@ function onChat () {
 	return window.location.pathname.split("/")[1] === "c";
 }
 
-let isSetup = false;
-
 const setup = (() => {
 
 	const findComposer = (() => {
@@ -134,7 +132,7 @@ const setup = (() => {
 		bar.classList.add(CLASS_NAME);
 
 		const info = document.createElement("span");
-		info.textContent = "Hello!"
+		info.textContent = "Is there a way to do this that uses less energy?"
 
 		bar.append(info)
 
@@ -159,25 +157,26 @@ const setup = (() => {
 		handleNewBar();
 	}
 
-	function setupAndHandleErr (tries = 0) {
-
-		if (!onChat()) return setTimeout(() => setupAndHandleErr(), 3000)
-
-		if (tries >= 40) throw new Error("unable to setup");
-
-		try {
-			setup();
-			isSetup = true;
-			update();
-		} catch (e) {
-			isSetup = false;
-			console.log(e)
-			setTimeout(() => setupAndHandleErr(tries + 1), 500)
-		}
+	function verifySetup () {
+		if (getBars().length !== 1) return false;
+		return true;
 	}
 
 	return function () {
-		setupAndHandleErr()
+		
+		return new Promise((resolve, reject) => {
+			function run () {
+				try {
+					setup();					
+					if (!verifySetup()) throw new Error("setup failed and idk why");
+					resolve();
+				} catch (e) {
+					setTimeout(run, 500)
+				}
+			}
+
+			run();
+		})
 	}
 })()
 
@@ -218,11 +217,10 @@ const update = (() => {
 
 	function getMessages () {
 
-		const elements = [...document.querySelectorAll("p")];
+		const elements = [...document.querySelectorAll("p"), ...document.querySelectorAll("code")];
 
 		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
 	}
-
 
 	function getMessage (hash) {
 		
@@ -319,7 +317,7 @@ const update = (() => {
 
 	return function () {
 
-		if (!isSetup || !onChat()) return;
+		if (!onChat()) return;
 
 		// Get all messages on screen
 		const messages = getMessages();
@@ -331,7 +329,7 @@ const update = (() => {
 		// Update energy data
 		let energyData = getEnergyUsage(words);
 
-		if (words === 0) energyData = {
+		if (isNaN(energyData.wh) || isNaN(energyData.minutes) || isNaN(energyData.carbon)) energyData = {
 			wh: 0,
 			minutes: 0,
 			carbon: 0,
@@ -391,6 +389,10 @@ const observer = (() => {
 	}
 })();
 
-addLoadListener(setup);
-addChatChangeListener(setup);
-observer(update);
+function setupThenUpdate () {
+	setup().then(_ => observer(update))
+}
+
+addLoadListener(setupThenUpdate);
+addChatChangeListener(setupThenUpdate);
+
