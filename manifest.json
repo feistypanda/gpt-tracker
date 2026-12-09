@@ -3,6 +3,7 @@
   "name": "GPT Tracker",
   "version": "1.0",
   "description": "Track resource usage of ChatGPT",
+  "permissions": ["storage"],
   "content_scripts": [
     {
       "js": ["scripts/content.js"],

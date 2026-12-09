@@ -227,7 +227,7 @@ const update = (() => {
 
 	function getMessages () {
 
-		const elements = [...document.querySelectorAll("p"), ...document.querySelectorAll("code")];
+		const elements = [...document.querySelectorAll("p")];
 
 		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
 	}
@@ -236,7 +236,7 @@ const update = (() => {
 		
 		const idHash = getConversationId();
 
-		const result = window.localStorage.getItem(idHash + hash);
+		const result = browser.storage.local.get(idHash + hash);
 
 		return result;
 	}
@@ -249,20 +249,24 @@ const update = (() => {
 
 		const key = idHash + hashed;
 
-		let messageList = localStorage.getItem(idHash + "list");
+		let messageList = browser.storage.local.get(idHash + "list");
 
-		if (messageList == null) messageList = "";
+		return messageList.then(messageList => {
+			if (messageList == null) messageList = "";
 
-		messageList = messageList.split(",")
+			messageList = messageList.split(",")
 
-		messageList.push(key);
+			messageList.push(key);
 
-		messageList = messageList.join(",");
+			messageList = messageList.join(",");
 
-		const words = [...(message.matchAll(" "))].length + 1
+			const words = [...(message.matchAll(" "))].length + 1
 
-		localStorage.setItem(idHash + "list", messageList);
-		localStorage.setItem(key, words);
+			return Promise.all(
+				browser.storage.local.set({ [idHash + "list"]: messageList }),
+				browser.storage.local.set({ [key]: words })
+			);
+		})
 	}
 
 	const storeMessages = (() => {
@@ -277,52 +281,66 @@ const update = (() => {
 			if (caches[chatId] == null) caches[chatId] = new Set();
 			const cache = caches[chatId];
 
+
+			const promises = [];
+
 			for (let i = 0; i < hashes.length; i ++) {
 
-				const curHash = hashes[i];
+				promises.push(() => {
+					const curHash = hashes[i];
 
-				if (cache.has(curHash)) continue;
-				else if (getMessage(curHash) != null) cache.add(curHash);
-				else {
-					storeMessage(messages[i]);
-					cache.add(curHash);
-				}
+					if (cache.has(curHash)) return Promise.resolve("cached");
+
+					getMessage(curHash).then(res => {
+						if (res != null) {
+							cache.add(curHash);
+							return Promsie.resolve("caching");
+						}
+
+						return storeMessage(messages[i]).then(_ => cache.add(curHash));
+					})
+				})
+				
 			}
+
+			return Promise.all(promises);
 		}
 	})();
 
 	function getWordCount () {
 		const idHash = getConversationId();
 
-		let messageList = localStorage.getItem(idHash + "list");
+		let messageList = browser.storage.local.get(idHash + "list");
 
-		if (messageList == null) return console.log("no message list");
+		return messageList.then(messageList => {
+			if (messageList == null) return console.log("no message list");
 
-		messageList = messageList.split(",")
+			messageList = messageList.split(",")
 
-		let count = 0;
+			let count = 0;
 
-		for (const i of messageList) {
+			for (const i of messageList) {
 
-			if (i.length === 0) continue;
+				if (i.length === 0) continue;
 
-			const item = localStorage.getItem(i);
+				const item = localStorage.getItem(i);
 
-			if (item == null) {
-				console.log("null key in message list")
-				continue;
+				if (item == null) {
+					console.log("null key in message list")
+					continue;
+				}
+
+				if (!isInteger(item)) {
+					console.log("item not integer");
+					continue;
+				}
+
+				count += (+item);
+
 			}
 
-			if (!isInteger(item)) {
-				console.log("item not integer");
-				continue;
-			}
-
-			count += (+item);
-
-		}
-
-		return count;
+			return count;
+		});
 	}
 
 	return function () {
@@ -336,18 +354,19 @@ const update = (() => {
 
 		const words = getWordCount();
 
-		// Update energy data
-		let energyData = getEnergyUsage(words);
+		words.then(words => getEnergyUsage(words))
+			.then(energyData => {
+				if (isNaN(energyData.wh) || isNaN(energyData.minutes) || isNaN(energyData.carbon)) energyData = {
+					wh: 0,
+					minutes: 0,
+					carbon: 0,
+				}
 
-		if (isNaN(energyData.wh) || isNaN(energyData.minutes) || isNaN(energyData.carbon)) energyData = {
-			wh: 0,
-			minutes: 0,
-			carbon: 0,
-		}
+				const bar = getBar();
 
-		const bar = getBar();
-
-		bar.textContent = `Energy Usage: ${(energyData.wh).toFixed(1)} watt hours, ${(energyData.minutes).toFixed(1)} minutes of microwave usage`;
+				bar.textContent = `Energy Usage: ${(energyData.wh).toFixed(1)} watt hours, ${(energyData.minutes).toFixed(1)} minutes of microwave usage`;
+			})
+		
 	}
 })()
 
@@ -387,7 +406,6 @@ const observer = (() => {
 			if (relevantMutations.length === 0) return;
 
 			callback();
-			
 		});
 
 		observer.observe(document.documentElement, {
@@ -396,6 +414,9 @@ const observer = (() => {
 			attributes: true,
 			characterData: true
 		});
+
+		// Call once at the start
+		callback();
 
 		return () => observer.disconnect();
 	}
@@ -410,7 +431,7 @@ const setupThenUpdate = (() => {
 
 		setup().then(ok => {
 			if (!ok) return;
-			stopper = observer(update);
+			const stopper = observer(update);
 			stoppers.push(stopper);
 		});
 	}	
