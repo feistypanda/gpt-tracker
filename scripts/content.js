@@ -28,6 +28,10 @@ const getEnergyUsage = (() => {
 
 const CLASS_NAME = "gpt-tracker-toolbar";
 
+// The prompt editor renders the draft as <p> elements; counting them would
+// count every keystroke as a new message.
+const PROMPT_SELECTOR = "#prompt-textarea, [contenteditable=\"true\"]";
+
 function getBars () {
 	return document.querySelectorAll("." + CLASS_NAME);
 }
@@ -223,7 +227,8 @@ const update = (() => {
 
 	function getMessages () {
 
-		const elements = [...document.querySelectorAll("p")];
+		const elements = [...document.querySelectorAll("p")]
+			.filter(x => !x.closest(PROMPT_SELECTOR));
 
 		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
 	}
@@ -303,7 +308,7 @@ const observer = (() => {
 		if (!node) return false;
 		// Handle text nodes by checking their parent element
 		const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-		return el ? Boolean(el.closest(`.${CLASS_NAME}`)) : false;
+		return el ? Boolean(el.closest(`.${CLASS_NAME}, ${PROMPT_SELECTOR}`)) : false;
 	}
 
 	return function (callback) {
