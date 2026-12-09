@@ -192,10 +192,6 @@ const setup = (() => {
 
 const update = (() => {
 
-	function isInteger(value) {
-		return /^\d+$/.test(value);
-	}
-
 	function hash(str, seed = 0) {
 		let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
 		for (let i = 0; i < str.length; i++) {
@@ -232,141 +228,73 @@ const update = (() => {
 		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
 	}
 
-	function getMessage (hash) {
-		
-		const idHash = getConversationId();
+	// chatId -> Promise of { [message hash]: word count }.  Loaded once per
+	// chat and then kept in memory, so overlapping updates mutate one shared
+	// object instead of each read-modify-writing a stale copy from storage.
+	const chats = {};
 
-		const result = browser.storage.local.get(idHash + hash);
-
-		return result;
-	}
-
-	function storeMessage (message) {
-
-		const hashed = hash(message);
-
-		const idHash = getConversationId();
-
-		const key = idHash + hashed;
-
-		let messageList = browser.storage.local.get(idHash + "list");
-
-		return messageList.then(messageList => {
-			if (messageList == null) messageList = "";
-
-			messageList = messageList.split(",")
-
-			messageList.push(key);
-
-			messageList = messageList.join(",");
-
-			const words = [...(message.matchAll(" "))].length + 1
-
-			return Promise.all(
-				browser.storage.local.set({ [idHash + "list"]: messageList }),
-				browser.storage.local.set({ [key]: words })
-			);
-		})
-	}
-
-	const storeMessages = (() => {
-
-		const caches = {};
-
-		return function (messages) {
-			const hashes = messages.map(x => hash(x))
-
-			const chatId = getConversationId();
-
-			if (caches[chatId] == null) caches[chatId] = new Set();
-			const cache = caches[chatId];
-
-
-			const promises = [];
-
-			for (let i = 0; i < hashes.length; i ++) {
-
-				promises.push(() => {
-					const curHash = hashes[i];
-
-					if (cache.has(curHash)) return Promise.resolve("cached");
-
-					getMessage(curHash).then(res => {
-						if (res != null) {
-							cache.add(curHash);
-							return Promsie.resolve("caching");
-						}
-
-						return storeMessage(messages[i]).then(_ => cache.add(curHash));
-					})
-				})
-				
-			}
-
-			return Promise.all(promises);
+	function loadChat (chatId) {
+		if (chats[chatId] == null) {
+			chats[chatId] = chrome.storage.local.get(chatId)
+				.then(result => result[chatId] ?? {});
 		}
-	})();
 
-	function getWordCount () {
-		const idHash = getConversationId();
+		return chats[chatId];
+	}
 
-		let messageList = browser.storage.local.get(idHash + "list");
+	async function storeMessages (chatId, messages) {
+		const words = await loadChat(chatId);
 
-		return messageList.then(messageList => {
-			if (messageList == null) return console.log("no message list");
+		let changed = false;
 
-			messageList = messageList.split(",")
+		for (const message of messages) {
+			const key = hash(message);
 
-			let count = 0;
+			if (key in words) continue;
 
-			for (const i of messageList) {
+			words[key] = message.split(" ").length;
+			changed = true;
+		}
 
-				if (i.length === 0) continue;
+		if (changed) await chrome.storage.local.set({ [chatId]: words });
 
-				const item = localStorage.getItem(i);
+		return words;
+	}
 
-				if (item == null) {
-					console.log("null key in message list")
-					continue;
-				}
+	function countWords (words) {
+		return Object.values(words).reduce((sum, count) => sum + count, 0);
+	}
 
-				if (!isInteger(item)) {
-					console.log("item not integer");
-					continue;
-				}
+	function reportFailure (error) {
+		console.error("GPT Tracker: failed to update energy usage", error);
 
-				count += (+item);
-
-			}
-
-			return count;
-		});
+		for (const bar of getBars()) {
+			bar.textContent = "GPT Tracker malfunctioned: energy usage not updated (details in the DevTools console)";
+		}
 	}
 
 	return function () {
 
 		if (!onChat()) return;
 
+		// Captured once so a navigation mid-update cannot file this chat's
+		// messages under the next chat's id.
+		const chatId = getConversationId();
+
+		if (chatId == null) return;
+
 		// Get all messages on screen
 		const messages = getMessages();
 
-		storeMessages(messages);
-
-		const words = getWordCount();
-
-		words.then(words => getEnergyUsage(words))
-			.then(energyData => {
-				if (isNaN(energyData.wh) || isNaN(energyData.minutes) || isNaN(energyData.carbon)) energyData = {
-					wh: 0,
-					minutes: 0,
-					carbon: 0,
-				}
+		storeMessages(chatId, messages)
+			.then(words => {
+				const energyData = getEnergyUsage(countWords(words));
 
 				const bar = getBar();
 
 				bar.textContent = `Energy Usage: ${(energyData.wh).toFixed(1)} watt hours, ${(energyData.minutes).toFixed(1)} minutes of microwave usage`;
 			})
-		
+			.catch(reportFailure);
 	}
 })()
 
