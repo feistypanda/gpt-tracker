@@ -219,7 +219,6 @@ const update = (() => {
 	function removeEmojis(text) {
 		return text
 		.replace(/\p{Extended_Pictographic}/gu, '')
-		// Optional: clean up leftover variation selectors, zero-width joiners, and extra spaces
 		.replace(/[\uFE0F\u200D]/g, '')
 		.replace(/\s+/g, ' ')
 		.trim();
@@ -239,17 +238,15 @@ const update = (() => {
 	const chats = {};
 
 	function loadChat (chatId) {
-		if (chats[chatId] == null) {
-			chats[chatId] = chrome.storage.local.get(chatId)
+		if (chats[chatId] != null) return chats[chatId];
+			
+		chats[chatId] = chrome.storage.local.get(chatId)
 				.then(result => result[chatId] ?? {});
-		}
 
 		return chats[chatId];
 	}
 
-	async function storeMessages (chatId, messages) {
-		const words = await loadChat(chatId);
-
+	function getChatChanged(words, messages) {
 		let changed = false;
 
 		for (const message of messages) {
@@ -261,9 +258,20 @@ const update = (() => {
 			changed = true;
 		}
 
-		if (changed) await chrome.storage.local.set({ [chatId]: words });
+		return { changed, words };
+	}
 
-		return words;
+	function storeMessages (chatId, messages) {
+		return loadChat(chatId)
+			.then(words => getChatChanged(words, messages))
+			.then(changed => {
+
+				if (!changed.changed) return changed.words;
+				
+				const store = chrome.storage.local.set({ [chatId]: changed.words });
+
+				return store.then(_ => changed.words);
+			})
 	}
 
 	function countWords (words) {
