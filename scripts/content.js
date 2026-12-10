@@ -286,8 +286,7 @@ const update = (() => {
 		}
 	}
 
-	return function () {
-
+	function update () {
 		if (!onChat()) return;
 
 		// Captured once so a navigation mid-update cannot file this chat's
@@ -299,7 +298,7 @@ const update = (() => {
 		// Get all messages on screen
 		const messages = getMessages();
 
-		storeMessages(chatId, messages)
+		return storeMessages(chatId, messages)
 			.then(words => {
 				const energyData = getEnergyUsage(countWords(words));
 
@@ -307,7 +306,15 @@ const update = (() => {
 
 				bar.textContent = `Energy Usage: ${(energyData.wh).toFixed(1)} watt hours, ${(energyData.minutes).toFixed(1)} minutes of microwave usage`;
 			})
-			.catch(reportFailure);
+	}
+
+	return function () {
+		return update()
+			.then(_ => true) // success
+			.catch(e => {
+				reportFailure(e);
+				return false;
+			})
 	}
 })()
 
@@ -319,35 +326,59 @@ const observer = (() => {
 		return el ? Boolean(el.closest(`.${CLASS_NAME}, ${PROMPT_SELECTOR}`)) : false;
 	}
 
-	return function (callback) {
-		const observer = new MutationObserver((mutations) => {
-			const relevantMutations = mutations.filter((mutation) => {
-				
-				// 1. Check the target element (covers attribute & characterData changes)
-				if (isIgnored(mutation.target)) {
+	function checkMutation (mutations) {
+		const relevantMutations = mutations.filter((mutation) => {
+			
+			// 1. Check the target element (covers attribute & characterData changes)
+			if (isIgnored(mutation.target)) {
+				return false;
+			}
+
+			// 2. For childList changes, ensure not ALL added/removed nodes are ignored
+			if (mutation.type === 'childList') {
+				const changedNodes = [
+				...mutation.addedNodes,
+				...mutation.removedNodes
+				];
+
+				// If nodes were added/removed and EVERY single one is ignored, skip this mutation
+				if (changedNodes.length > 0 && changedNodes.every(isIgnored)) {
 					return false;
 				}
+			}
 
-				// 2. For childList changes, ensure not ALL added/removed nodes are ignored
-				if (mutation.type === 'childList') {
-					const changedNodes = [
-					...mutation.addedNodes,
-					...mutation.removedNodes
-					];
-
-					// If nodes were added/removed and EVERY single one is ignored, skip this mutation
-					if (changedNodes.length > 0 && changedNodes.every(isIgnored)) {
-						return false;
-					}
-				}
-
-				return true;
-			});
-
-			if (relevantMutations.length === 0) return;
-
-			callback();
+			return true;
 		});
+
+		return relevantMutations.length > 0;
+	}
+
+	function handleCallback(callback, cancelObserver) {
+		if (!callback()) {
+			cancelObserver();
+
+			console.log("encountered an error, setting up and retrying in 1 second");
+			setTimeout(setupThenUpdate, 1000);
+		}
+	}
+
+	function createObserver (callback) {
+
+		const observer = new MutationObserver((mutations) => {
+			
+			if (!checkMutation(mutations)) return;
+
+			const cancel = _ => observer.disconnect();
+
+			handleCallback(callback, cancel);
+		});
+
+		return observer;
+	}
+
+	return function (callback) {
+		
+		const observer = createObserver(callback);
 
 		observer.observe(document.documentElement, {
 			childList: true,
@@ -356,8 +387,10 @@ const observer = (() => {
 			characterData: true
 		});
 
+		const cancel = _ => observer.disconnect();
+
 		// Call once at the start
-		callback();
+		handleCallback(callback, cancel);
 
 		return () => observer.disconnect();
 	}
