@@ -224,37 +224,76 @@ const update = (() => {
 		.trim();
 	}
 
-	function getMessages () {
+	const getMessages = (() => {
 
-		const elements = [...document.querySelectorAll("p")]
-			.filter(x => !x.closest(PROMPT_SELECTOR));
+		const genObj = (content, id) => {
+			return { content, id };
+		}
 
-		return elements.map(x => removeEmojis(x.textContent)).filter(x => x.length > 0);
-	}
+		function getId (p) {
 
-	// chatId -> Promise of { [message hash]: word count }.  Loaded once per
-	// chat and then kept in memory, so overlapping updates mutate one shared
-	// object instead of each read-modify-writing a stale copy from storage.
-	const chats = {};
+			const container = p.closest("[data-dil-source-message-id]");
 
-	function loadChat (chatId) {
-		if (chats[chatId] != null) return chats[chatId];
+			return container.getAttribute("data-dil-source-message-id");
+		}
+
+		return function getMessages () {
+
+			let elements = [...document.querySelectorAll("p")];
 			
-		chats[chatId] = chrome.storage.local.get(chatId)
-				.then(result => result[chatId] ?? {});
+			// Make sure that the prompt bar doesnt get counted
+			elements = elements.filter(x => !x.closest(PROMPT_SELECTOR));
 
-		return chats[chatId];
-	}
+			// Make sure only chat responses get counted
+			elements = elements.filter(x => x.closest("[data-dil-source-message-id]"));
 
+			// Convert to objects with text content and ID
+			elements = elements.map(x => genObj(x.textContent, getId(x)));
+
+			// Filter out empty messages
+			elements = elements.filter(x => x.content.length > 0);
+
+			// Remove emojis
+			elements.forEach(i => i.content = removeEmojis(i.content).trim());
+
+			// Now put all of the p tags from one chat id together
+			const messages = {};
+
+			elements.forEach(i => {
+				if (!messages[i.id]) messages[i.id] = "";
+				messages[i.id] += i.content + " ";
+			})
+
+			const res = Object.keys(messages).map(x => genObj(messages[x], x));
+
+			return res;
+		}
+	})();
+
+	// Get the messages and word count for the chat
+	const loadChat = (() => {
+		const cache = {};
+
+		return function loadChat (chatId) {
+			if (cache[chatId] != null) return cache[chatId];
+				
+			cache[chatId] = chrome.storage.local.get(chatId)
+					.then(result => result[chatId] ?? {});
+
+			return cache[chatId];
+		}
+	})();
+	
 	function getChatChanged(words, messages) {
 		let changed = false;
 
 		for (const message of messages) {
-			const key = hash(message);
+			const key = message.id;
+			const wordCount = message.content.split(" ").length;
 
-			if (key in words) continue;
+			if (key in words && words[key] === wordCount) continue;
 
-			words[key] = message.split(" ").length;
+			words[key] = wordCount;
 			changed = true;
 		}
 
@@ -287,13 +326,13 @@ const update = (() => {
 	}
 
 	function update () {
-		if (!onChat()) return;
+		if (!onChat()) return Promise.resolve(false);
 
 		// Captured once so a navigation mid-update cannot file this chat's
 		// messages under the next chat's id.
 		const chatId = getConversationId();
 
-		if (chatId == null) return;
+		if (chatId == null) return Promise.resolve(false);
 
 		// Get all messages on screen
 		const messages = getMessages();
